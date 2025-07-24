@@ -1,325 +1,347 @@
 "use client"
 
+import type React from "react"
+
+import { useState } from "react"
 import { motion } from "framer-motion"
-import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card"
+import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Progress } from "@/components/ui/progress"
-import {
-  Star,
-  GitFork,
-  ExternalLink,
-  Calendar,
-  Code2,
-  Users,
-  Activity,
-  Shield,
-  Bookmark,
-  Eye,
-  Download,
-  Clock,
-  FileText,
-  Settings,
-  Globe,
-} from "lucide-react"
-import Image from "next/image"
-import Link from "next/link"
-import { formatDistanceToNow } from "date-fns"
+import { RepoModal } from "@/components/repo-modal"
 import type { GitHubRepo } from "@/lib/types"
+import { Star, GitFork, Eye, Users, ExternalLink, Clock, FileText, Activity } from "lucide-react"
 
 interface EnhancedAppCardProps {
-  repo: GitHubRepo & {
-    languages?: Record<string, number>
-    contributors_count?: number
-    releases_count?: number
-    analytics?: any
-  }
-  rank?: number
-}
-
-const rankColors = {
-  S: "from-yellow-400 to-orange-500",
-  A: "from-green-400 to-blue-500",
-  B: "from-blue-400 to-purple-500",
-  C: "from-purple-400 to-pink-500",
-  D: "from-gray-400 to-gray-600",
-}
-
-const languageColors: Record<string, string> = {
-  TypeScript: "bg-blue-500",
-  JavaScript: "bg-yellow-500",
-  Python: "bg-green-500",
-  React: "bg-cyan-500",
-  Vue: "bg-emerald-500",
-  HTML: "bg-orange-500",
-  CSS: "bg-purple-500",
-  Go: "bg-cyan-600",
-  Rust: "bg-orange-600",
-  Java: "bg-red-500",
+  repo: GitHubRepo
+  rank: number
 }
 
 export function EnhancedAppCard({ repo, rank }: EnhancedAppCardProps) {
-  const analytics = repo.analytics
-  const languages = repo.languages || {}
-  const totalBytes = Object.values(languages).reduce((sum, bytes) => sum + bytes, 0)
-  const topLanguages = Object.entries(languages)
-    .sort(([, a], [, b]) => b - a)
-    .slice(0, 3)
+  const [isModalOpen, setIsModalOpen] = useState(false)
+  const [imageError, setImageError] = useState(false)
 
-  const lastUpdated = formatDistanceToNow(new Date(repo.updated_at), { addSuffix: true })
-  const createdDate = formatDistanceToNow(new Date(repo.created_at), { addSuffix: true })
+  // Safe property access with fallbacks
+  const analytics = (repo as any).analytics || {}
+  const contributors = (repo as any).contributors || []
+  const languages = (repo as any).languages || {}
+  const readme = (repo as any).readme || ""
+
+  // Calculate metrics safely
+  const totalStars = repo.stargazers_count || 0
+  const totalForks = repo.forks_count || 0
+  const totalWatchers = repo.watchers_count || 0
+  const repoSize = repo.size || 0
+  const openIssues = repo.open_issues_count || 0
+
+  // Calculate days since last update
+  const daysSinceUpdate = repo.updated_at
+    ? Math.floor((Date.now() - new Date(repo.updated_at).getTime()) / (1000 * 60 * 60 * 24))
+    : 0
+
+  // Calculate repository age in days
+  const repoAge = repo.created_at
+    ? Math.floor((Date.now() - new Date(repo.created_at).getTime()) / (1000 * 60 * 60 * 24))
+    : 0
+
+  // Calculate popularity score
+  const popularityScore =
+    analytics.popularity_score || Math.min(100, (totalStars * 2 + totalForks * 3 + totalWatchers) / 10)
+
+  // Calculate complexity score based on size and language
+  const complexityScore =
+    analytics.complexity_score || Math.min(100, repoSize / 1000 + Object.keys(languages).length * 10)
+
+  // Determine status badges
+  const getStatusBadges = () => {
+    const badges = []
+
+    if (totalStars > 50) badges.push({ label: "Popular ⭐", variant: "default" as const })
+    if (totalStars > 100) badges.push({ label: "Hot 🔥", variant: "destructive" as const })
+    if (daysSinceUpdate < 7) badges.push({ label: "Active ✨", variant: "secondary" as const })
+    if (rank <= 3) badges.push({ label: `#${rank} Top`, variant: "outline" as const })
+    if (totalForks > 20) badges.push({ label: "Forked", variant: "outline" as const })
+
+    return badges.slice(0, 2) // Limit to 2 badges
+  }
+
+  const statusBadges = getStatusBadges()
+
+  // Get primary language with fallback
+  const primaryLanguage = repo.language || Object.keys(languages)[0] || "Unknown"
+
+  // Calculate language percentage
+  const totalBytes = Object.values(languages).reduce((sum: number, bytes: any) => sum + (bytes || 0), 0)
+  const languagePercentage =
+    totalBytes > 0 && languages[primaryLanguage] ? Math.round((languages[primaryLanguage] / totalBytes) * 100) : 0
+
+  // Get language color (simplified mapping)
+  const getLanguageColor = (language: string) => {
+    const colors: { [key: string]: string } = {
+      JavaScript: "#f1e05a",
+      TypeScript: "#2b7489",
+      Python: "#3572A5",
+      Java: "#b07219",
+      "C++": "#f34b7d",
+      C: "#555555",
+      "C#": "#239120",
+      PHP: "#4F5D95",
+      Ruby: "#701516",
+      Go: "#00ADD8",
+      Rust: "#dea584",
+      Swift: "#ffac45",
+      Kotlin: "#F18E33",
+      Dart: "#00B4AB",
+      HTML: "#e34c26",
+      CSS: "#1572B6",
+      Vue: "#4FC08D",
+      React: "#61DAFB",
+    }
+    return colors[language] || "#8b5cf6"
+  }
+
+  // Format file size
+  const formatSize = (bytes: number) => {
+    if (bytes === 0) return "0 KB"
+    const k = 1024
+    const sizes = ["KB", "MB", "GB"]
+    const i = Math.floor(Math.log(bytes) / Math.log(k))
+    return Number.parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + " " + sizes[i]
+  }
+
+  // Format date
+  const formatDate = (dateString: string) => {
+    if (!dateString) return "Unknown"
+    return new Date(dateString).toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    })
+  }
+
+  // Generate image URL - will use README images when available
+  const getImageUrl = () => {
+    if (imageError) {
+      return `/placeholder.svg?height=200&width=400&text=${encodeURIComponent(repo.name)}`
+    }
+
+    // Try to extract image from README or use placeholder
+    const readmeImages = readme.match(/!\[.*?\]$$(.*?)$$/g)
+    if (readmeImages && readmeImages.length > 0) {
+      const imageUrl = readmeImages[0].match(/$$(.*?)$$/)?.[1]
+      if (imageUrl && !imageUrl.startsWith("http")) {
+        return `https://raw.githubusercontent.com/${repo.full_name}/main/${imageUrl}`
+      }
+      return imageUrl
+    }
+
+    return `/placeholder.svg?height=200&width=400&text=${encodeURIComponent(repo.name)}`
+  }
 
   return (
-    <motion.div
-      whileHover={{ y: -8, scale: 1.02 }}
-      transition={{ type: "spring", stiffness: 300, damping: 30 }}
-      className="group"
-    >
-      <Card className="h-full overflow-hidden border-0 shadow-lg hover:shadow-2xl transition-all duration-500 bg-gradient-to-br from-card to-card/50 relative">
-        {/* Rank Badge */}
-        {analytics?.overall_rank && (
-          <div className="absolute top-3 left-3 z-10">
-            <div
-              className={`w-8 h-8 rounded-full bg-gradient-to-r ${rankColors[analytics.overall_rank]} flex items-center justify-center text-white font-bold text-sm shadow-lg`}
-            >
-              {analytics.overall_rank}
-            </div>
-          </div>
-        )}
+    <>
+      <motion.div whileHover={{ y: -4, scale: 1.02 }} transition={{ duration: 0.2 }} className="h-full">
+        <Card className="h-full overflow-hidden group cursor-pointer hover:shadow-xl transition-all duration-300 border-2 hover:border-primary/20">
+          <div className="relative">
+            {/* Repository Image */}
+            <div className="aspect-video relative overflow-hidden bg-gradient-to-br from-primary/10 to-secondary/10">
+              <img
+                src={getImageUrl() || "/placeholder.svg"}
+                alt={`${repo.name} preview`}
+                className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                onError={() => setImageError(true)}
+              />
 
-        {/* Position Badge */}
-        {rank && (
-          <div className="absolute top-3 right-3 z-10">
-            <Badge variant="secondary" className="text-xs backdrop-blur-sm bg-background/80">
-              #{rank}
-            </Badge>
-          </div>
-        )}
-
-        <CardHeader className="p-0">
-          <div className="relative aspect-video overflow-hidden">
-            <Image
-              src={`/placeholder.svg?height=200&width=300&query=${encodeURIComponent(repo.name + " application interface")}`}
-              alt={repo.name}
-              fill
-              className="object-cover transition-transform duration-500 group-hover:scale-110"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
-
-            {/* Language indicator */}
-            {repo.language && (
-              <div className="absolute bottom-3 left-3">
-                <Badge variant="secondary" className="text-xs backdrop-blur-sm bg-background/80">
-                  <div className={`w-2 h-2 rounded-full ${languageColors[repo.language] || "bg-gray-500"} mr-1`} />
-                  {repo.language}
-                </Badge>
-              </div>
-            )}
-
-            {/* Project type badge */}
-            {analytics?.project_type && (
-              <div className="absolute bottom-3 right-3">
-                <Badge
-                  variant="outline"
-                  className="text-xs backdrop-blur-sm bg-background/20 text-white border-white/20"
-                >
-                  {analytics.project_type.replace("-", " ")}
-                </Badge>
-              </div>
-            )}
-          </div>
-        </CardHeader>
-
-        <CardContent className="p-4 flex-1">
-          <div className="space-y-4">
-            {/* Title and Description */}
-            <div>
-              <h3 className="font-semibold text-lg leading-tight line-clamp-1 group-hover:text-primary transition-colors">
-                {repo.name.replace(/-/g, " ").replace(/\b\w/g, (l) => l.toUpperCase())}
-              </h3>
-              <p className="text-sm text-muted-foreground line-clamp-2 mt-1">
-                {repo.description || "No description available"}
-              </p>
-            </div>
-
-            {/* Analytics Scores */}
-            {analytics && (
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div className="space-y-1">
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Popularity</span>
-                    <span className="font-medium">{analytics.popularity_score}%</span>
+              {/* Overlay on hover */}
+              <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center">
+                <div className="text-center text-white space-y-2">
+                  <div className="flex items-center justify-center gap-4 text-sm">
+                    <span className="flex items-center gap-1">
+                      <Star className="w-4 h-4" />
+                      {totalStars}
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <GitFork className="w-4 h-4" />
+                      {totalForks}
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <Eye className="w-4 h-4" />
+                      {totalWatchers}
+                    </span>
                   </div>
-                  <Progress value={analytics.popularity_score} className="h-1" />
-                </div>
-                <div className="space-y-1">
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Activity</span>
-                    <span className="font-medium">{analytics.activity_score}%</span>
-                  </div>
-                  <Progress value={analytics.activity_score} className="h-1" />
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setIsModalOpen(true)
+                    }}
+                  >
+                    View Details
+                  </Button>
                 </div>
               </div>
-            )}
 
-            {/* Stats Grid */}
-            <div className="grid grid-cols-4 gap-3 text-xs">
-              <div className="flex flex-col items-center p-2 bg-muted/50 rounded-lg">
-                <Star className="w-3 h-3 fill-yellow-400 text-yellow-400 mb-1" />
-                <span className="font-medium">{repo.stargazers_count}</span>
-                <span className="text-muted-foreground text-[10px]">Stars</span>
-              </div>
-              <div className="flex flex-col items-center p-2 bg-muted/50 rounded-lg">
-                <GitFork className="w-3 h-3 text-blue-500 mb-1" />
-                <span className="font-medium">{repo.forks_count}</span>
-                <span className="text-muted-foreground text-[10px]">Forks</span>
-              </div>
-              <div className="flex flex-col items-center p-2 bg-muted/50 rounded-lg">
-                <Eye className="w-3 h-3 text-green-500 mb-1" />
-                <span className="font-medium">{repo.watchers_count}</span>
-                <span className="text-muted-foreground text-[10px]">Watch</span>
-              </div>
-              <div className="flex flex-col items-center p-2 bg-muted/50 rounded-lg">
-                <Activity className="w-3 h-3 text-purple-500 mb-1" />
-                <span className="font-medium">{repo.open_issues_count}</span>
-                <span className="text-muted-foreground text-[10px]">Issues</span>
-              </div>
-            </div>
-
-            {/* Language Breakdown */}
-            {topLanguages.length > 0 && (
-              <div className="space-y-2">
-                <div className="text-xs font-medium text-muted-foreground">Languages</div>
-                <div className="flex gap-1">
-                  {topLanguages.map(([lang, bytes]) => {
-                    const percentage = (bytes / totalBytes) * 100
-                    return (
-                      <div
-                        key={lang}
-                        className={`h-2 rounded-full ${languageColors[lang] || "bg-gray-500"}`}
-                        style={{ width: `${percentage}%` }}
-                        title={`${lang}: ${percentage.toFixed(1)}%`}
-                      />
-                    )
-                  })}
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  {topLanguages.map(([lang, bytes]) => (
-                    <Badge key={lang} variant="outline" className="text-[10px] px-1 py-0">
-                      {lang} {((bytes / totalBytes) * 100).toFixed(0)}%
-                    </Badge>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Badges */}
-            {analytics?.badges && analytics.badges.length > 0 && (
-              <div className="flex flex-wrap gap-1">
-                {analytics.badges.slice(0, 3).map((badge: string) => (
-                  <Badge key={badge} variant="secondary" className="text-[10px] px-1 py-0">
-                    {badge}
+              {/* Status badges */}
+              <div className="absolute top-2 left-2 flex flex-wrap gap-1">
+                {statusBadges.map((badge, index) => (
+                  <Badge key={index} variant={badge.variant} className="text-xs">
+                    {badge.label}
                   </Badge>
                 ))}
-                {analytics.badges.length > 3 && (
-                  <Badge variant="outline" className="text-[10px] px-1 py-0">
-                    +{analytics.badges.length - 3}
+              </div>
+
+              {/* Rank badge */}
+              {rank <= 10 && (
+                <div className="absolute top-2 right-2">
+                  <Badge variant="outline" className="bg-background/90 text-xs">
+                    #{rank}
                   </Badge>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <CardContent className="p-4 space-y-3" onClick={() => setIsModalOpen(true)}>
+            {/* Repository name and description */}
+            <div className="space-y-2">
+              <div className="flex items-start justify-between gap-2">
+                <h3 className="font-semibold text-lg leading-tight line-clamp-1 group-hover:text-primary transition-colors">
+                  {repo.name}
+                </h3>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="opacity-0 group-hover:opacity-100 transition-opacity p-1 h-auto"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    window.open(repo.html_url, "_blank")
+                  }}
+                >
+                  <ExternalLink className="w-4 h-4" />
+                </Button>
+              </div>
+
+              {repo.description && (
+                <p className="text-sm text-muted-foreground line-clamp-2 leading-relaxed">{repo.description}</p>
+              )}
+            </div>
+
+            {/* Language and progress */}
+            {primaryLanguage && primaryLanguage !== "Unknown" && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-sm">
+                  <div className="flex items-center gap-2">
+                    <div
+                      className="w-3 h-3 rounded-full"
+                      style={{ backgroundColor: getLanguageColor(primaryLanguage) }}
+                    />
+                    <span className="font-medium">{primaryLanguage}</span>
+                  </div>
+                  {languagePercentage > 0 && <span className="text-muted-foreground">{languagePercentage}%</span>}
+                </div>
+                {languagePercentage > 0 && (
+                  <Progress
+                    value={languagePercentage}
+                    className="h-1.5"
+                    style={
+                      {
+                        "--progress-background": getLanguageColor(primaryLanguage),
+                      } as React.CSSProperties
+                    }
+                  />
                 )}
               </div>
             )}
 
-            {/* Additional Metadata */}
-            <div className="grid grid-cols-2 gap-2 text-xs text-muted-foreground">
-              <div className="flex items-center gap-1">
-                <Calendar className="w-3 h-3" />
-                <span>Updated {lastUpdated}</span>
+            {/* Repository stats */}
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              <div className="flex items-center gap-2 text-muted-foreground">
+                <Star className="w-4 h-4" />
+                <span>{totalStars.toLocaleString()}</span>
               </div>
-              <div className="flex items-center gap-1">
-                <Clock className="w-3 h-3" />
-                <span>Created {createdDate}</span>
+              <div className="flex items-center gap-2 text-muted-foreground">
+                <GitFork className="w-4 h-4" />
+                <span>{totalForks.toLocaleString()}</span>
               </div>
-              {repo.contributors_count && (
-                <div className="flex items-center gap-1">
-                  <Users className="w-3 h-3" />
-                  <span>{repo.contributors_count} contributors</span>
-                </div>
-              )}
-              {repo.releases_count && (
-                <div className="flex items-center gap-1">
-                  <Download className="w-3 h-3" />
-                  <span>{repo.releases_count} releases</span>
-                </div>
-              )}
-              {repo.license && (
-                <div className="flex items-center gap-1">
-                  <Shield className="w-3 h-3" />
-                  <span>{repo.license.spdx_id}</span>
-                </div>
-              )}
-              <div className="flex items-center gap-1">
-                <FileText className="w-3 h-3" />
-                <span>{(repo.size / 1024).toFixed(1)} MB</span>
+              <div className="flex items-center gap-2 text-muted-foreground">
+                <Clock className="w-4 h-4" />
+                <span>{daysSinceUpdate}d ago</span>
+              </div>
+              <div className="flex items-center gap-2 text-muted-foreground">
+                <FileText className="w-4 h-4" />
+                <span>{formatSize(repoSize * 1024)}</span>
               </div>
             </div>
 
-            {/* Repository Features */}
-            <div className="flex flex-wrap gap-1">
-              {repo.has_pages && (
-                <Badge variant="outline" className="text-[10px] px-1 py-0">
-                  <Globe className="w-2 h-2 mr-1" />
-                  Pages
-                </Badge>
-              )}
-              {repo.has_wiki && (
-                <Badge variant="outline" className="text-[10px] px-1 py-0">
-                  <FileText className="w-2 h-2 mr-1" />
-                  Wiki
-                </Badge>
-              )}
-              {repo.has_projects && (
-                <Badge variant="outline" className="text-[10px] px-1 py-0">
-                  <Settings className="w-2 h-2 mr-1" />
-                  Projects
-                </Badge>
-              )}
-            </div>
+            {/* Contributors */}
+            {contributors.length > 0 && (
+              <div className="flex items-center gap-2">
+                <Users className="w-4 h-4 text-muted-foreground" />
+                <div className="flex -space-x-2">
+                  {contributors.slice(0, 3).map((contributor: any, index: number) => (
+                    <Avatar key={index} className="w-6 h-6 border-2 border-background">
+                      <AvatarImage src={contributor.avatar_url || "/placeholder.svg"} alt={contributor.login} />
+                      <AvatarFallback className="text-xs">{contributor.login?.charAt(0).toUpperCase()}</AvatarFallback>
+                    </Avatar>
+                  ))}
+                  {contributors.length > 3 && (
+                    <div className="w-6 h-6 rounded-full bg-muted border-2 border-background flex items-center justify-center">
+                      <span className="text-xs text-muted-foreground">+{contributors.length - 3}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
-            {/* Topics */}
+            {/* Topics/Tags */}
             {repo.topics && repo.topics.length > 0 && (
               <div className="flex flex-wrap gap-1">
-                {repo.topics.slice(0, 4).map((topic) => (
-                  <Badge key={topic} variant="outline" className="text-[10px] px-1 py-0">
-                    #{topic}
+                {repo.topics.slice(0, 3).map((topic) => (
+                  <Badge key={topic} variant="secondary" className="text-xs px-2 py-0.5">
+                    {topic}
                   </Badge>
                 ))}
-                {repo.topics.length > 4 && (
-                  <Badge variant="outline" className="text-[10px] px-1 py-0">
-                    +{repo.topics.length - 4} more
+                {repo.topics.length > 3 && (
+                  <Badge variant="outline" className="text-xs px-2 py-0.5">
+                    +{repo.topics.length - 3}
                   </Badge>
                 )}
               </div>
             )}
-          </div>
-        </CardContent>
 
-        <CardFooter className="p-4 pt-0 flex gap-2">
-          <Button asChild size="sm" className="flex-1">
-            <Link href={`/app/${repo.name}`}>
-              <ExternalLink className="w-3 h-3 mr-1" />
-              View
-            </Link>
-          </Button>
-          <Button variant="outline" size="sm" asChild>
-            <a href={repo.html_url} target="_blank" rel="noopener noreferrer">
-              <Code2 className="w-3 h-3" />
-            </a>
-          </Button>
-          <Button variant="outline" size="sm">
-            <Bookmark className="w-3 h-3" />
-          </Button>
-        </CardFooter>
-      </Card>
-    </motion.div>
+            {/* Complexity and popularity indicators */}
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-muted-foreground">Complexity</span>
+                  <span className="font-medium">{Math.round(complexityScore)}%</span>
+                </div>
+                <Progress value={complexityScore} className="h-1" />
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-muted-foreground">Popularity</span>
+                  <span className="font-medium">{Math.round(popularityScore)}%</span>
+                </div>
+                <Progress value={popularityScore} className="h-1" />
+              </div>
+            </div>
+
+            {/* Last updated */}
+            <div className="flex items-center justify-between text-xs text-muted-foreground pt-2 border-t">
+              <div className="flex items-center gap-1">
+                <Activity className="w-3 h-3" />
+                <span>Updated {formatDate(repo.updated_at)}</span>
+              </div>
+              {openIssues > 0 && <span>{openIssues} open issues</span>}
+            </div>
+          </CardContent>
+        </Card>
+      </motion.div>
+
+      <RepoModal repo={repo} isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} />
+    </>
   )
 }

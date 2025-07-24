@@ -7,10 +7,24 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Input } from "@/components/ui/input"
 import { getGitHubRepos } from "@/lib/github-api"
 import type { GitHubRepo } from "@/lib/types"
 import { EmptyState } from "@/components/empty-state"
-import { TrendingUp, Star, GitFork, Calendar, Code2, Filter, SortAsc, Grid3X3, List, BarChart3 } from "lucide-react"
+import {
+  TrendingUp,
+  Star,
+  GitFork,
+  Calendar,
+  Code2,
+  Filter,
+  SortAsc,
+  Grid3X3,
+  List,
+  BarChart3,
+  Search,
+  Loader2,
+} from "lucide-react"
 
 const categories = [
   { id: "all", label: "All Projects", count: 0, icon: Grid3X3 },
@@ -46,12 +60,15 @@ export function AppGrid() {
   const [selectedCategory, setSelectedCategory] = useState("all")
   const [sortBy, setSortBy] = useState("stars")
   const [viewMode, setViewMode] = useState("grid")
+  const [searchQuery, setSearchQuery] = useState("")
   const [isDemo, setIsDemo] = useState(false)
+  const [displayCount, setDisplayCount] = useState(20) // Start with 20 repos
 
   useEffect(() => {
     async function fetchRepos() {
       try {
         setLoading(true)
+        console.log("Starting to fetch repositories...")
         const data = await getGitHubRepos()
 
         if (!Array.isArray(data)) {
@@ -61,9 +78,10 @@ export function AppGrid() {
           return
         }
 
+        console.log(`Successfully loaded ${data.length} repositories`)
         setRepos(data)
-        // Check if these are demo projects (they'll have size: 0 and recent dates)
-        setIsDemo(data.length === 0 || data.every((repo) => repo.size === 0))
+        // Check if these are demo projects
+        setIsDemo(data.length <= 3 && data.every((repo) => repo.size === 0))
       } catch (error) {
         console.error("Failed to fetch repositories:", error)
         setRepos([])
@@ -78,6 +96,20 @@ export function AppGrid() {
 
   const filteredAndSortedRepos = repos
     .filter((repo) => {
+      // Search filter
+      if (searchQuery) {
+        const query = searchQuery.toLowerCase()
+        const matchesName = repo.name.toLowerCase().includes(query)
+        const matchesDescription = repo.description?.toLowerCase().includes(query)
+        const matchesLanguage = repo.language?.toLowerCase().includes(query)
+        const matchesTopics = repo.topics?.some((topic) => topic.toLowerCase().includes(query))
+
+        if (!matchesName && !matchesDescription && !matchesLanguage && !matchesTopics) {
+          return false
+        }
+      }
+
+      // Category filter
       if (selectedCategory === "all") return true
 
       const analytics = (repo as any).analytics
@@ -174,6 +206,13 @@ export function AppGrid() {
           }).length,
   }))
 
+  const displayedRepos = filteredAndSortedRepos.slice(0, displayCount)
+  const hasMore = filteredAndSortedRepos.length > displayCount
+
+  const loadMore = () => {
+    setDisplayCount((prev) => Math.min(prev + 20, filteredAndSortedRepos.length))
+  }
+
   if (loading) {
     return (
       <div className="space-y-6">
@@ -185,9 +224,13 @@ export function AppGrid() {
           <div className="h-6 w-16 bg-muted animate-pulse rounded" />
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-          {Array.from({ length: 8 }).map((_, i) => (
+          {Array.from({ length: 12 }).map((_, i) => (
             <div key={i} className="h-96 bg-muted animate-pulse rounded-xl" />
           ))}
+        </div>
+        <div className="text-center py-8">
+          <Loader2 className="w-8 h-8 animate-spin mx-auto mb-4" />
+          <p className="text-muted-foreground">Loading all your repositories...</p>
         </div>
       </div>
     )
@@ -206,45 +249,91 @@ export function AppGrid() {
             <Badge variant="secondary" className="text-sm">
               {filteredAndSortedRepos.length} {isDemo ? "demo " : ""}apps
             </Badge>
+            {repos.length > filteredAndSortedRepos.length && (
+              <Badge variant="outline" className="text-xs">
+                {repos.length} total
+              </Badge>
+            )}
           </h2>
           <p className="text-muted-foreground mt-2">
             {isDemo
               ? "Inspiration for your future projects and portfolio showcase"
-              : "Discover my latest projects and open-source contributions"}
+              : `Discover my latest projects and open-source contributions from ${repos.length} repositories`}
           </p>
         </div>
 
-        {/* Controls */}
-        <div className="flex items-center gap-3">
-          <Select value={sortBy} onValueChange={setSortBy}>
-            <SelectTrigger className="w-48">
-              <SelectValue placeholder="Sort by..." />
-            </SelectTrigger>
-            <SelectContent>
-              {sortOptions.map((option) => (
-                <SelectItem key={option.id} value={option.id}>
-                  <div className="flex items-center gap-2">
-                    <option.icon className="w-4 h-4" />
-                    {option.label}
-                  </div>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <div className="flex border rounded-lg">
-            {viewModes.map((mode) => (
-              <Button
-                key={mode.id}
-                variant={viewMode === mode.id ? "default" : "ghost"}
-                size="sm"
-                onClick={() => setViewMode(mode.id)}
-                className="rounded-none first:rounded-l-lg last:rounded-r-lg"
-              >
-                <mode.icon className="w-4 h-4" />
-              </Button>
-            ))}
+        {/* Repository Overview - moved from bottom */}
+        {!isDemo && repos.length > 0 && (
+          <div className="bg-muted/50 rounded-lg p-6">
+            <h3 className="text-lg font-semibold mb-4">Repository Overview</h3>
+            <div className="grid grid-cols-2 gap-4 text-center">
+              <div>
+                <div className="text-2xl font-bold text-primary">{repos.length}</div>
+                <div className="text-sm text-muted-foreground">Total Repositories</div>
+              </div>
+              <div>
+                <div className="text-2xl font-bold text-primary">
+                  {repos.reduce((sum, repo) => sum + repo.stargazers_count, 0)}
+                </div>
+                <div className="text-sm text-muted-foreground">Total Stars</div>
+              </div>
+              <div>
+                <div className="text-2xl font-bold text-primary">
+                  {repos.reduce((sum, repo) => sum + repo.forks_count, 0)}
+                </div>
+                <div className="text-sm text-muted-foreground">Total Forks</div>
+              </div>
+              <div>
+                <div className="text-2xl font-bold text-primary">
+                  {new Set(repos.map((repo) => repo.language).filter(Boolean)).size}
+                </div>
+                <div className="text-sm text-muted-foreground">Languages Used</div>
+              </div>
+            </div>
           </div>
+        )}
+      </div>
+
+      {/* Controls */}
+      <div className="flex flex-col sm:flex-row items-center gap-3">
+        <div className="relative flex-1">
+          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-muted-foreground w-4 h-4" />
+          <Input
+            placeholder="Search repositories..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="pl-10"
+          />
+        </div>
+
+        <Select value={sortBy} onValueChange={setSortBy}>
+          <SelectTrigger className="w-48">
+            <SelectValue placeholder="Sort by..." />
+          </SelectTrigger>
+          <SelectContent>
+            {sortOptions.map((option) => (
+              <SelectItem key={option.id} value={option.id}>
+                <div className="flex items-center gap-2">
+                  <option.icon className="w-4 h-4" />
+                  {option.label}
+                </div>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <div className="flex border rounded-lg">
+          {viewModes.map((mode) => (
+            <Button
+              key={mode.id}
+              variant={viewMode === mode.id ? "default" : "ghost"}
+              size="sm"
+              onClick={() => setViewMode(mode.id)}
+              className="rounded-none first:rounded-l-lg last:rounded-r-lg"
+            >
+              <mode.icon className="w-4 h-4" />
+            </Button>
+          ))}
         </div>
       </div>
 
@@ -274,12 +363,12 @@ export function AppGrid() {
         }
         layout
       >
-        {filteredAndSortedRepos.map((repo, index) => (
+        {displayedRepos.map((repo, index) => (
           <motion.div
             key={repo.id}
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: index * 0.05 }}
+            transition={{ delay: index * 0.02 }}
             layout
           >
             <EnhancedAppCard repo={repo} rank={index + 1} />
@@ -287,21 +376,155 @@ export function AppGrid() {
         ))}
       </motion.div>
 
+      {/* Load More Button */}
+      {hasMore && (
+        <div className="text-center py-8">
+          <Button onClick={loadMore} variant="outline" size="lg">
+            Load More Repositories ({filteredAndSortedRepos.length - displayCount} remaining)
+          </Button>
+        </div>
+      )}
+
+      {/* No Results */}
       {filteredAndSortedRepos.length === 0 && !loading && (
         <div className="text-center py-12">
           <Filter className="w-16 h-16 text-muted-foreground mx-auto mb-4" />
           <h3 className="text-lg font-semibold mb-2">No projects found</h3>
-          <p className="text-muted-foreground">Try adjusting your filters or explore a different category.</p>
+          <p className="text-muted-foreground">
+            {searchQuery
+              ? `No repositories match "${searchQuery}". Try a different search term.`
+              : "Try adjusting your filters or explore a different category."}
+          </p>
           <Button
             variant="outline"
             onClick={() => {
               setSelectedCategory("all")
               setSortBy("stars")
+              setSearchQuery("")
             }}
             className="mt-4"
           >
-            Clear Filters
+            Clear All Filters
           </Button>
+        </div>
+      )}
+
+      {/* All Projects section - moved from top */}
+      {!isDemo && repos.length > 0 && (
+        <div className="bg-muted/50 rounded-lg p-6 mt-8">
+          <h3 className="text-lg font-semibold mb-4">All Projects</h3>
+          <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-10 gap-4 text-center">
+            <div>
+              <div className="text-2xl font-bold text-primary">{repos.length}</div>
+              <div className="text-sm text-muted-foreground">All Projects</div>
+            </div>
+            <div>
+              <div className="text-2xl font-bold text-primary">
+                {
+                  repos.filter((repo) =>
+                    repo.topics?.some((topic) =>
+                      ["react", "vue", "angular", "frontend", "ui", "css", "html"].includes(topic.toLowerCase()),
+                    ),
+                  ).length
+                }
+              </div>
+              <div className="text-sm text-muted-foreground">Frontend</div>
+            </div>
+            <div>
+              <div className="text-2xl font-bold text-primary">
+                {
+                  repos.filter((repo) =>
+                    repo.topics?.some((topic) =>
+                      ["api", "backend", "server", "nodejs", "express", "database"].includes(topic.toLowerCase()),
+                    ),
+                  ).length
+                }
+              </div>
+              <div className="text-sm text-muted-foreground">Backend</div>
+            </div>
+            <div>
+              <div className="text-2xl font-bold text-primary">
+                {
+                  repos.filter((repo) =>
+                    repo.topics?.some((topic) =>
+                      ["fullstack", "full-stack", "web-app", "webapp"].includes(topic.toLowerCase()),
+                    ),
+                  ).length
+                }
+              </div>
+              <div className="text-sm text-muted-foreground">Full Stack</div>
+            </div>
+            <div>
+              <div className="text-2xl font-bold text-primary">
+                {
+                  repos.filter((repo) =>
+                    repo.topics?.some((topic) =>
+                      ["mobile", "ios", "android", "react-native", "flutter"].includes(topic.toLowerCase()),
+                    ),
+                  ).length
+                }
+              </div>
+              <div className="text-sm text-muted-foreground">Mobile</div>
+            </div>
+            <div>
+              <div className="text-2xl font-bold text-primary">
+                {
+                  repos.filter((repo) =>
+                    repo.topics?.some((topic) =>
+                      ["cli", "tool", "utility", "automation", "devtools"].includes(topic.toLowerCase()),
+                    ),
+                  ).length
+                }
+              </div>
+              <div className="text-sm text-muted-foreground">Tools & CLI</div>
+            </div>
+            <div>
+              <div className="text-2xl font-bold text-primary">
+                {
+                  repos.filter((repo) =>
+                    repo.topics?.some((topic) =>
+                      ["library", "package", "npm", "gem", "framework"].includes(topic.toLowerCase()),
+                    ),
+                  ).length
+                }
+              </div>
+              <div className="text-sm text-muted-foreground">Libraries</div>
+            </div>
+            <div>
+              <div className="text-2xl font-bold text-primary">
+                {
+                  repos.filter((repo) =>
+                    repo.topics?.some((topic) => ["game", "gaming", "unity", "gamedev"].includes(topic.toLowerCase())),
+                  ).length
+                }
+              </div>
+              <div className="text-sm text-muted-foreground">Games</div>
+            </div>
+            <div>
+              <div className="text-2xl font-bold text-primary">
+                {
+                  repos.filter((repo) =>
+                    repo.topics?.some((topic) =>
+                      ["ai", "ml", "machine-learning", "neural-network", "tensorflow"].includes(topic.toLowerCase()),
+                    ),
+                  ).length
+                }
+              </div>
+              <div className="text-sm text-muted-foreground">AI/ML</div>
+            </div>
+            <div>
+              <div className="text-2xl font-bold text-primary">
+                {
+                  repos.filter((repo) =>
+                    repo.topics?.some((topic) =>
+                      ["blockchain", "crypto", "web3", "ethereum", "bitcoin"].includes(topic.toLowerCase()),
+                    ),
+                  ).length
+                }
+              </div>
+              <div className="text-sm text-muted-foreground">Blockchain</div>
+            </div>
+          </div>
         </div>
       )}
     </section>

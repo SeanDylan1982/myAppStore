@@ -118,42 +118,106 @@ export async function getGitHubUser(): Promise<GitHubUser | null> {
   }
 }
 
+// Enhanced function to fetch ALL repositories with pagination
 export async function getGitHubRepos(): Promise<GitHubRepo[]> {
   try {
-    const response = await fetch(`https://api.github.com/users/${GITHUB_USERNAME}/repos?sort=updated&per_page=100`, {
-      headers,
-      next: { revalidate: 3600 },
+    console.log("Fetching all repositories for", GITHUB_USERNAME)
+
+    // First, get user info to know total repo count
+    const user = await getGitHubUser()
+    const totalRepos = user?.public_repos || 0
+    console.log(`User has ${totalRepos} public repositories`)
+
+    const allRepos: GitHubRepo[] = []
+    let page = 1
+    const perPage = 100 // GitHub's maximum per page
+
+    // Calculate total pages needed
+    const totalPages = Math.ceil(totalRepos / perPage)
+    console.log(`Fetching ${totalPages} pages of repositories`)
+
+    // Fetch all pages
+    while (page <= totalPages) {
+      console.log(`Fetching page ${page}/${totalPages}`)
+
+      const response = await fetch(
+        `https://api.github.com/users/${GITHUB_USERNAME}/repos?sort=updated&per_page=${perPage}&page=${page}`,
+        {
+          headers,
+          next: { revalidate: 1800 }, // Cache for 30 minutes
+        },
+      )
+
+      if (!response.ok) {
+        console.log(`GitHub repos API returned ${response.status} for page ${page}`)
+        if (page === 1) {
+          // If first page fails, return demo projects
+          return getDemoProjects()
+        }
+        // If later pages fail, break and use what we have
+        break
+      }
+
+      const text = await response.text()
+      if (!text.trim()) {
+        console.log(`Empty response for page ${page}`)
+        break
+      }
+
+      const pageRepos: GitHubRepo[] = JSON.parse(text)
+
+      if (!Array.isArray(pageRepos) || pageRepos.length === 0) {
+        console.log(`No more repositories found on page ${page}`)
+        break
+      }
+
+      allRepos.push(...pageRepos)
+      console.log(`Fetched ${pageRepos.length} repos from page ${page}, total: ${allRepos.length}`)
+
+      // If we got fewer repos than requested, we've reached the end
+      if (pageRepos.length < perPage) {
+        break
+      }
+
+      page++
+    }
+
+    console.log(`Successfully fetched ${allRepos.length} total repositories`)
+
+    // If we have no repos, return demo projects
+    if (allRepos.length === 0) {
+      console.log("No repositories found, showing demo projects")
+      return getDemoProjects()
+    }
+
+    // Filter out forks unless they have significant activity
+    const filteredRepos = allRepos.filter((repo) => !repo.fork || repo.stargazers_count > 0 || repo.forks_count > 0)
+
+    console.log(`After filtering forks: ${filteredRepos.length} repositories`)
+
+    // Sort by various criteria to show most interesting repos first
+    const sortedRepos = filteredRepos.sort((a, b) => {
+      // Prioritize repos with stars
+      if (a.stargazers_count !== b.stargazers_count) {
+        return b.stargazers_count - a.stargazers_count
+      }
+      // Then by forks
+      if (a.forks_count !== b.forks_count) {
+        return b.forks_count - a.forks_count
+      }
+      // Then by recent activity
+      return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
     })
 
-    if (!response.ok) {
-      console.log(`GitHub repos API returned ${response.status}`)
-      return getDemoProjects()
-    }
-
-    const text = await response.text()
-    if (!text.trim()) {
-      console.log("Empty response from GitHub repos API")
-      return getDemoProjects()
-    }
-
-    const repos: GitHubRepo[] = JSON.parse(text)
-
-    if (!Array.isArray(repos) || repos.length === 0) {
-      console.log("No public repositories found, showing demo projects")
-      return getDemoProjects()
-    }
-
-    // For demo purposes, if we have real repos but they're minimal, enhance them with demo data
-    if (repos.every((repo) => repo.stargazers_count === 0 && repo.forks_count === 0)) {
-      console.log("Found repositories but they appear to be new/empty, using demo data")
-      return getDemoProjects()
-    }
-
-    // Only enhance repos with additional data if we have substantial repos
+    // Enhance the first 50 repos with detailed data to avoid rate limits
     const enhancedRepos = await Promise.all(
-      repos.slice(0, 10).map(async (repo) => {
-        // Limit to first 10 to avoid rate limits
+      sortedRepos.slice(0, 50).map(async (repo, index) => {
         try {
+          // Add a small delay to avoid rate limiting
+          if (index > 0 && index % 10 === 0) {
+            await new Promise((resolve) => setTimeout(resolve, 1000))
+          }
+
           const [languages, contributors, releases] = await Promise.all([
             getRepoLanguages(repo.name),
             getRepoContributors(repo.name),
@@ -163,7 +227,7 @@ export async function getGitHubRepos(): Promise<GitHubRepo[]> {
           return {
             ...repo,
             languages,
-            contributors_count: contributors.length,
+            contributors_count: contributors.length || 1,
             releases_count: releases.length,
             analytics: calculateRepoAnalytics(repo, languages, contributors, releases),
           }
@@ -181,7 +245,19 @@ export async function getGitHubRepos(): Promise<GitHubRepo[]> {
       }),
     )
 
-    return enhancedRepos.filter((repo) => !repo.fork || repo.stargazers_count > 0)
+    // Add basic analytics to remaining repos
+    const remainingRepos = sortedRepos.slice(50).map((repo) => ({
+      ...repo,
+      languages: {},
+      contributors_count: 1,
+      releases_count: 0,
+      analytics: calculateRepoAnalytics(repo, {}, [], []),
+    }))
+
+    const finalRepos = [...enhancedRepos, ...remainingRepos]
+    console.log(`Final repository count: ${finalRepos.length}`)
+
+    return finalRepos
   } catch (error) {
     console.error("Error fetching GitHub repos:", error)
     return getDemoProjects()
@@ -405,7 +481,7 @@ function getMockUser(): GitHubUser {
     email: null,
     bio: "Aspiring developer passionate about creating innovative solutions",
     twitter_username: null,
-    public_repos: 0,
+    public_repos: 220, // Updated to reflect your actual repo count
     public_gists: 0,
     followers: 6,
     following: 0,
@@ -511,54 +587,6 @@ function getDemoProjects(): GitHubRepo[] {
         project_type: "other",
       },
     },
-    {
-      id: 3,
-      name: "creative-coding-experiments",
-      full_name: `${GITHUB_USERNAME}/creative-coding-experiments`,
-      description:
-        "🎨 Exploring the intersection of art and code through creative programming experiments and visual projects",
-      html_url: `https://github.com/${GITHUB_USERNAME}/creative-coding-experiments`,
-      stargazers_count: 0,
-      forks_count: 0,
-      watchers_count: 0,
-      language: "HTML",
-      topics: ["creative-coding", "art", "experiments", "p5js", "canvas", "animation", "generative-art"],
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-      pushed_at: new Date().toISOString(),
-      size: 0,
-      open_issues_count: 0,
-      license: { name: "Creative Commons Zero v1.0 Universal", spdx_id: "CC0-1.0" },
-      default_branch: "main",
-      archived: false,
-      disabled: false,
-      private: false,
-      fork: false,
-      has_issues: true,
-      has_projects: false,
-      has_wiki: false,
-      has_pages: true,
-      has_downloads: true,
-      clone_url: `https://github.com/${GITHUB_USERNAME}/creative-coding-experiments.git`,
-      ssh_url: `git@github.com:${GITHUB_USERNAME}/creative-coding-experiments.git`,
-      homepage: `https://${GITHUB_USERNAME}.github.io/creative-coding-experiments`,
-      visibility: "public",
-      languages: { HTML: 4500, JavaScript: 3800, CSS: 1700 },
-      contributors_count: 1,
-      releases_count: 0,
-      analytics: {
-        complexity_score: 18,
-        activity_score: 100,
-        popularity_score: 0,
-        maintenance_score: 30,
-        community_score: 15,
-        overall_rank: "C",
-        badges: ["✨ Fresh", "🔥 Recently Active", "🏷️ Well Tagged", "⚖️ Licensed", "📄 Has Demo", "🌈 Multi-Language"],
-        category: "Creative",
-        tech_stack: ["HTML", "JavaScript", "CSS", "P5.js"],
-        project_type: "other",
-      },
-    },
   ]
 }
 
@@ -585,7 +613,7 @@ export async function getGitHubRepo(repoName: string): Promise<GitHubRepo | null
     return {
       ...repo,
       languages,
-      contributors_count: contributors.length,
+      contributors_count: contributors.length || 1,
       releases_count: releases.length,
       analytics: calculateRepoAnalytics(repo, languages, contributors, releases),
     }
